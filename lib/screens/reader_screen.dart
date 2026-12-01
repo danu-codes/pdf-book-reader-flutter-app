@@ -1,8 +1,10 @@
 import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+
 import '../models/book_model.dart';
 import '../services/storage_service.dart';
 
@@ -44,10 +46,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
     super.initState();
     _currentPage = widget.book.lastPage > 0 ? widget.book.lastPage : 1;
     _totalPages = widget.book.totalPages;
-    _textSearcher = PdfTextSearcher(_pdfController)..addListener(_onSearchUpdate);
+    _textSearcher = PdfTextSearcher(_pdfController)
+      ..addListener(_onSearchUpdate);
 
-    WakelockPlus.enable();
     widget.book.lastOpened = DateTime.now();
+    _recordPageVisit(_currentPage);
     _storage.saveBookProgress(widget.book);
     _loadSettings();
   }
@@ -66,18 +69,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (mounted) setState(() {});
   }
 
+  void _recordPageVisit(int pageNumber) {
+    if (pageNumber < 1) return;
+    if (!widget.book.visitedPages.contains(pageNumber)) {
+      widget.book.visitedPages.add(pageNumber);
+    }
+  }
+
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
     final themeIndex = prefs.getInt(_kTheme) ?? 0;
+    final horizontal = prefs.getBool(_kHorizontal) ?? false;
     final keepAwake = prefs.getBool('reader_wakelock') ?? true;
+
     if (keepAwake) {
-      WakelockPlus.enable();
+      await WakelockPlus.enable();
+    } else {
+      await WakelockPlus.disable();
     }
+
+    if (!mounted) return;
     setState(() {
       _themeMode = _ReaderThemeMode
           .values[themeIndex.clamp(0, _ReaderThemeMode.values.length - 1)];
-      _horizontal = prefs.getBool(_kHorizontal) ?? false;
+      _horizontal = horizontal;
       _settingsLoaded = true;
     });
   }
@@ -99,11 +114,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void _onPageChanged(int? page) {
     if (page == null || page <= 0) return;
     setState(() => _currentPage = page);
+    _recordPageVisit(page);
     widget.book.lastPage = page;
     widget.book.lastOpened = DateTime.now();
-    if (_totalPages > 0 && page >= _totalPages) {
+
+    if (_totalPages > 0 &&
+        page >= _totalPages &&
+        widget.book.visitedPages.length >= (_totalPages * 0.8).ceil()) {
       widget.book.isManuallyFinished = true;
     }
+
     _storage.saveBookProgress(widget.book);
   }
 
@@ -125,8 +145,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _pdfController.goToPage(pageNumber: page);
   }
 
-  PdfPageLayout _horizontalLayout(
-      List<PdfPage> pages, PdfViewerParams params) {
+  PdfPageLayout _horizontalLayout(List<PdfPage> pages, PdfViewerParams params) {
     final height =
         pages.fold<double>(0.0, (m, p) => max(m, p.height)) + params.margin * 2;
     final rects = <Rect>[];
@@ -148,7 +167,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
           controller: controller,
           keyboardType: TextInputType.number,
           autofocus: true,
-          decoration: InputDecoration(hintText: 'Enter page (1 - $_totalPages)'),
+          decoration: InputDecoration(
+            hintText: 'Enter page (1 - $_totalPages)',
+          ),
         ),
         actions: [
           TextButton(
@@ -242,6 +263,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           onViewerReady: (document, controller) async {
             final total = document.pages.length;
             widget.book.totalPages = total;
+            _recordPageVisit(_currentPage.clamp(1, total));
             _storage.saveBookProgress(widget.book);
             final outline = await document.loadOutline();
             if (mounted) {
@@ -252,9 +274,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
             }
           },
           onPageChanged: _onPageChanged,
-          pagePaintCallbacks: [
-            _textSearcher.pageTextMatchPaintCallback,
-          ],
+          pagePaintCallbacks: [_textSearcher.pageTextMatchPaintCallback],
         ),
       ),
     );
@@ -301,9 +321,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(
                 'Table of Contents',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
+                style: Theme.of(context).textTheme.titleMedium
                     ?.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
@@ -311,17 +329,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
             Expanded(
               child: _outline.isEmpty
                   ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    'This PDF does not include embedded chapters.',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              )
-                  : ListView(
-                children: _buildOutlineTiles(_outline, 0),
-              ),
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'This PDF does not include embedded chapters.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  : ListView(children: _buildOutlineTiles(_outline, 0)),
             ),
           ],
         ),
@@ -347,18 +363,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
           ),
           trailing: destPage != null
               ? Text(
-            'p.$destPage',
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-          )
+                  'p.$destPage',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                )
               : null,
           onTap: destPage != null
               ? () {
-            Navigator.pop(context);
-            _goTo(destPage);
-          }
+                  Navigator.pop(context);
+                  _goTo(destPage);
+                }
               : null,
         ),
       );
@@ -401,13 +417,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
           ),
         IconButton(
           icon: const Icon(Icons.keyboard_arrow_up_rounded),
-          onPressed:
-          matches.isEmpty ? null : () => _textSearcher.goToPrevMatch(),
+          onPressed: matches.isEmpty
+              ? null
+              : () => _textSearcher.goToPrevMatch(),
         ),
         IconButton(
           icon: const Icon(Icons.keyboard_arrow_down_rounded),
-          onPressed:
-          matches.isEmpty ? null : () => _textSearcher.goToNextMatch(),
+          onPressed: matches.isEmpty
+              ? null
+              : () => _textSearcher.goToNextMatch(),
         ),
       ],
     );
@@ -430,181 +448,186 @@ class _ReaderScreenState extends State<ReaderScreen> {
       body: !_settingsLoaded
           ? const Center(child: CircularProgressIndicator())
           : Stack(
-        children: [
-          Positioned.fill(child: _buildViewer()),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: AnimatedSlide(
-              duration: const Duration(milliseconds: 200),
-              offset: _showControls ? Offset.zero : const Offset(0, -1),
-              child: IgnorePointer(
-                ignoring: !_showControls,
-                child: Material(
-                  color: cs.surface.withValues(alpha: 0.96),
-                  elevation: 2,
-                  child: SafeArea(
-                    bottom: false,
-                    child: SizedBox(
-                      height: kToolbarHeight,
-                      child: _isSearching
-                          ? _buildSearchBar(cs)
-                          : Row(
-                        children: [
-                          const BackButton(),
-                          Expanded(
-                            child: Text(
-                              widget.book.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 15),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Search in Book',
-                            icon: const Icon(Icons.search_rounded),
-                            onPressed: () =>
-                                setState(() => _isSearching = true),
-                          ),
-                          IconButton(
-                            tooltip: themeLabel,
-                            icon: Icon(themeIcon),
-                            onPressed: _cycleThemeMode,
-                          ),
-                          IconButton(
-                            tooltip: _horizontal
-                                ? 'Switch to Vertical Scroll'
-                                : 'Switch to Horizontal Pages',
-                            icon: Icon(_horizontal
-                                ? Icons.swap_vert_rounded
-                                : Icons.swap_horiz_rounded),
-                            onPressed: _toggleDirection,
-                          ),
-                          IconButton(
-                            tooltip: 'Bookmark Page',
-                            icon: Icon(isBookmarked
-                                ? Icons.bookmark_rounded
-                                : Icons.bookmark_border_rounded),
-                            onPressed: _toggleBookmark,
-                          ),
-                          PopupMenuButton<String>(
-                            onSelected: (value) {
-                              if (value == 'toc') {
-                                _scaffoldKey.currentState
-                                    ?.openEndDrawer();
-                              } else if (value == 'bookmarks') {
-                                _showBookmarksSheet();
-                              }
-                            },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(
-                                value: 'toc',
-                                child: ListTile(
-                                  leading: Icon(Icons.toc_rounded),
-                                  title: Text('Chapters'),
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                              PopupMenuItem(
-                                value: 'bookmarks',
-                                child: ListTile(
-                                  leading: Icon(
-                                      Icons.bookmarks_outlined),
-                                  title: Text('Saved Bookmarks'),
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (_totalPages > 0)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: AnimatedSlide(
-                duration: const Duration(milliseconds: 200),
-                offset: _showControls ? Offset.zero : const Offset(0, 1),
-                child: IgnorePointer(
-                  ignoring: !_showControls,
-                  child: Material(
-                    color: cs.surface.withValues(alpha: 0.96),
-                    elevation: 2,
-                    child: SafeArea(
-                      top: false,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
-                        child: Row(
-                          children: [
-                            GestureDetector(
-                              onTap: _showJumpToPageDialog,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: cs.primaryContainer,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  'Page $_currentPage / $_totalPages',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
-                                    color: cs.onPrimaryContainer,
+              children: [
+                Positioned.fill(child: _buildViewer()),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: AnimatedSlide(
+                    duration: const Duration(milliseconds: 200),
+                    offset: _showControls ? Offset.zero : const Offset(0, -1),
+                    child: IgnorePointer(
+                      ignoring: !_showControls,
+                      child: Material(
+                        color: cs.surface.withValues(alpha: 0.96),
+                        elevation: 2,
+                        child: SafeArea(
+                          bottom: false,
+                          child: SizedBox(
+                            height: kToolbarHeight,
+                            child: _isSearching
+                                ? _buildSearchBar(cs)
+                                : Row(
+                                    children: [
+                                      const BackButton(),
+                                      Expanded(
+                                        child: Text(
+                                          widget.book.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 15),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Search in Book',
+                                        icon: const Icon(Icons.search_rounded),
+                                        onPressed: () =>
+                                            setState(() => _isSearching = true),
+                                      ),
+                                      IconButton(
+                                        tooltip: themeLabel,
+                                        icon: Icon(themeIcon),
+                                        onPressed: _cycleThemeMode,
+                                      ),
+                                      IconButton(
+                                        tooltip: _horizontal
+                                            ? 'Switch to Vertical Scroll'
+                                            : 'Switch to Horizontal Pages',
+                                        icon: Icon(
+                                          _horizontal
+                                              ? Icons.swap_vert_rounded
+                                              : Icons.swap_horiz_rounded,
+                                        ),
+                                        onPressed: _toggleDirection,
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Bookmark Page',
+                                        icon: Icon(
+                                          isBookmarked
+                                              ? Icons.bookmark_rounded
+                                              : Icons.bookmark_border_rounded,
+                                        ),
+                                        onPressed: _toggleBookmark,
+                                      ),
+                                      PopupMenuButton<String>(
+                                        onSelected: (value) {
+                                          if (value == 'toc') {
+                                            _scaffoldKey.currentState
+                                                ?.openEndDrawer();
+                                          } else if (value == 'bookmarks') {
+                                            _showBookmarksSheet();
+                                          }
+                                        },
+                                        itemBuilder: (_) => const [
+                                          PopupMenuItem(
+                                            value: 'toc',
+                                            child: ListTile(
+                                              leading: Icon(Icons.toc_rounded),
+                                              title: Text('Chapters'),
+                                              contentPadding: EdgeInsets.zero,
+                                            ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'bookmarks',
+                                            child: ListTile(
+                                              leading: Icon(
+                                                Icons.bookmarks_outlined,
+                                              ),
+                                              title: Text('Saved Bookmarks'),
+                                              contentPadding: EdgeInsets.zero,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
                                   ),
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: Slider(
-                                value: (_dragValue ??
-                                    _currentPage.toDouble())
-                                    .clamp(1.0, _totalPages.toDouble()),
-                                min: 1,
-                                max: max(2.0, _totalPages.toDouble()),
-                                onChanged: (v) =>
-                                    setState(() => _dragValue = v),
-                                onChangeEnd: (v) {
-                                  setState(() => _dragValue = null);
-                                  _goTo(v.round());
-                                },
-                              ),
-                            ),
-                            Text(
-                              '${((_currentPage / _totalPages) * 100).toStringAsFixed(0)}%',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
+                if (_totalPages > 0)
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: AnimatedSlide(
+                      duration: const Duration(milliseconds: 200),
+                      offset: _showControls ? Offset.zero : const Offset(0, 1),
+                      child: IgnorePointer(
+                        ignoring: !_showControls,
+                        child: Material(
+                          color: cs.surface.withValues(alpha: 0.96),
+                          elevation: 2,
+                          child: SafeArea(
+                            top: false,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  GestureDetector(
+                                    onTap: _showJumpToPageDialog,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: cs.primaryContainer,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        'Page $_currentPage / $_totalPages',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                          color: cs.onPrimaryContainer,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Slider(
+                                      value:
+                                          (_dragValue ??
+                                                  _currentPage.toDouble())
+                                              .clamp(
+                                                1.0,
+                                                _totalPages.toDouble(),
+                                              ),
+                                      min: 1,
+                                      max: max(2.0, _totalPages.toDouble()),
+                                      onChanged: (v) =>
+                                          setState(() => _dragValue = v),
+                                      onChangeEnd: (v) {
+                                        setState(() => _dragValue = null);
+                                        _goTo(v.round());
+                                      },
+                                    ),
+                                  ),
+                                  Text(
+                                    '${((_currentPage / _totalPages) * 100).toStringAsFixed(0)}%',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
     );
   }
-
-  void _recordPageVisit(int pageNumber) {
-    if (pageNumber < 1) return;
-    if (!widget.book.visitedPages.contains(pageNumber)) {
-      widget.book.visitedPages.add(pageNumber);
-    }
-  }
-
 }

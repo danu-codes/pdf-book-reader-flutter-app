@@ -134,6 +134,16 @@ class BookCard extends StatelessWidget {
     final percent = (book.progress * 100).toStringAsFixed(0);
     final shelf = book.shelf;
 
+    final String subtitleText;
+    if (book.totalPages <= 0) {
+      subtitleText = book.formattedSize;
+    } else if (shelf == ReadingShelf.finished) {
+      subtitleText = '${book.totalPages} pages • ${book.formattedSize}';
+    } else {
+      subtitleText =
+      'p.${book.lastPage}/${book.totalPages} ($percent%) • ${book.formattedSize}';
+    }
+
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       elevation: 0,
@@ -169,9 +179,7 @@ class BookCard extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            book.totalPages > 0
-                                ? 'p.${book.lastPage}/${book.totalPages} ($percent%) • ${book.formattedSize}'
-                                : book.formattedSize,
+                            subtitleText,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

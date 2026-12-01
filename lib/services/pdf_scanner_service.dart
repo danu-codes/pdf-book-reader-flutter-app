@@ -15,20 +15,20 @@ class PdfScannerService {
   /// Opens Android's file picker and links directly to the original PDF file
   /// on device storage without creating duplicate copies in the File Manager.
   Future<List<BookModel>> pickPdfsFromFileManager() async {
-    final result = await FilePicker.platform.pickFiles(
+    final pickedFiles = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
-      allowMultiple: true,
     );
 
-    if (result == null || result.files.isEmpty) return [];
+    if (pickedFiles.isEmpty) return [];
 
     final savedMap = await _storageService.getLibraryMap();
     final newlyAdded = <BookModel>[];
     final returnedBooks = <BookModel>[];
     final supportDir = await getApplicationSupportDirectory();
 
-    for (final picked in result.files) {
+    for (final picked in pickedFiles) {
+
       final rawPath = picked.path;
       if (rawPath == null) continue;
 

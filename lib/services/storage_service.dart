@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
+
 import '../models/book_model.dart';
 import 'pdf_scanner_service.dart';
 
@@ -79,11 +81,11 @@ class StorageService {
         archivedPagesRead INTEGER NOT NULL DEFAULT 0
       )
     ''');
-    await db.insert(
-      _tableStats,
-      {'id': 1, 'archivedFinishedCount': 0, 'archivedPagesRead': 0},
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
+    await db.insert(_tableStats, {
+      'id': 1,
+      'archivedFinishedCount': 0,
+      'archivedPagesRead': 0,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
     await _createArchivedBooksTable(db);
   }
 
@@ -144,8 +146,7 @@ class StorageService {
     bookmarks: (jsonDecode(row['bookmarks'] as String? ?? '[]') as List)
         .map((e) => e as int)
         .toList(),
-    visitedPages:
-    (jsonDecode(row['visitedPages'] as String? ?? '[]') as List)
+    visitedPages: (jsonDecode(row['visitedPages'] as String? ?? '[]') as List)
         .map((e) => e as int)
         .toList(),
     thumbnailPath: row['thumbnailPath'] as String?,
@@ -155,9 +156,7 @@ class StorageService {
   Future<BookLibraryMap> getLibraryMap() async {
     final db = await database;
     final rows = await db.query(_tableBooks);
-    return {
-      for (final r in rows) r['filePath'] as String: _fromRow(r),
-    };
+    return {for (final r in rows) r['filePath'] as String: _fromRow(r)};
   }
 
   Future<List<BookModel>> getLibraryBooks() async {
@@ -200,11 +199,12 @@ class StorageService {
   /// Banks a book's stats without double-counting if the same book was
   /// previously archived, removed, and re-added.
   Future<void> _archiveBookStatsDeduped(
-      Database db,
-      BookModel book, {
-        bool? userConfirmedFinished,
-      }) async {
-    final isFinished = userConfirmedFinished ??
+    Database db,
+    BookModel book, {
+    bool? userConfirmedFinished,
+  }) async {
+    final isFinished =
+        userConfirmedFinished ??
         (book.isManuallyFinished ||
             (book.totalPages > 0 &&
                 book.visitedPages.length >= book.totalPages));
@@ -230,29 +230,30 @@ class StorageService {
     final deltaFinished = newCreditedFinished > prevFinished
         ? newCreditedFinished - prevFinished
         : 0;
-    final deltaPages =
-    newCreditedPages > prevPages ? newCreditedPages - prevPages : 0;
+    final deltaPages = newCreditedPages > prevPages
+        ? newCreditedPages - prevPages
+        : 0;
 
     if (deltaFinished > 0 || deltaPages > 0) {
-      await db.rawUpdate('''
+      await db.rawUpdate(
+        '''
         UPDATE $_tableStats
         SET archivedFinishedCount = archivedFinishedCount + ?,
             archivedPagesRead = archivedPagesRead + ?
         WHERE id = 1
-      ''', [deltaFinished, deltaPages]);
-
-      await db.insert(
-        _tableArchivedBooks,
-        {
-          'fingerprint': book.uniqueFingerprint,
-          'creditedFinished': newCreditedFinished > prevFinished
-              ? newCreditedFinished
-              : prevFinished,
-          'creditedPages':
-          newCreditedPages > prevPages ? newCreditedPages : prevPages,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
+      ''',
+        [deltaFinished, deltaPages],
       );
+
+      await db.insert(_tableArchivedBooks, {
+        'fingerprint': book.uniqueFingerprint,
+        'creditedFinished': newCreditedFinished > prevFinished
+            ? newCreditedFinished
+            : prevFinished,
+        'creditedPages': newCreditedPages > prevPages
+            ? newCreditedPages
+            : prevPages,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
   }
 
@@ -261,24 +262,24 @@ class StorageService {
     final rows = await db.query(_tableStats, where: 'id = 1');
     if (rows.isEmpty) return (archivedFinished: 0, archivedPages: 0);
     return (
-    archivedFinished: rows.first['archivedFinishedCount'] as int? ?? 0,
-    archivedPages: rows.first['archivedPagesRead'] as int? ?? 0,
+      archivedFinished: rows.first['archivedFinishedCount'] as int? ?? 0,
+      archivedPages: rows.first['archivedPagesRead'] as int? ?? 0,
     );
   }
 
   /// Computes live totals (archived + active shelf) while subtracting any
   /// already-archived credit for books that were re-added so stats never double-count.
   Future<({int totalFinished, int totalPagesRead})> getCombinedStats(
-      List<BookModel> activeBooks,
-      ) async {
+    List<BookModel> activeBooks,
+  ) async {
     final db = await database;
     final archived = await getArchivedStats();
     final archivedRows = await db.query(_tableArchivedBooks);
     final archivedMap = {
       for (final r in archivedRows)
         r['fingerprint'] as String: (
-        finished: r['creditedFinished'] as int? ?? 0,
-        pages: r['creditedPages'] as int? ?? 0,
+          finished: r['creditedFinished'] as int? ?? 0,
+          pages: r['creditedPages'] as int? ?? 0,
         ),
     };
 
@@ -302,8 +303,8 @@ class StorageService {
     }
 
     return (
-    totalFinished: archived.archivedFinished + extraActiveFinished,
-    totalPagesRead: archived.archivedPages + extraActivePages,
+      totalFinished: archived.archivedFinished + extraActiveFinished,
+      totalPagesRead: archived.archivedPages + extraActivePages,
     );
   }
 
@@ -326,9 +327,9 @@ class StorageService {
   /// Deletes hidden internal copies (library_pdfs / cloud_pdfs) while leaving
   /// original user files on shared storage untouched.
   Future<void> removeBookFromLibrary(
-      String filePath, {
-        bool? userConfirmedFinished,
-      }) async {
+    String filePath, {
+    bool? userConfirmedFinished,
+  }) async {
     final db = await database;
     final rows = await db.query(
       _tableBooks,
@@ -349,7 +350,7 @@ class StorageService {
       }
 
       if ((filePath.contains('library_pdfs') ||
-          filePath.contains('cloud_pdfs')) &&
+              filePath.contains('cloud_pdfs')) &&
           await File(filePath).exists()) {
         await File(filePath).delete();
       }
@@ -366,7 +367,10 @@ class StorageService {
     await saveBookProgress(book, immediate: true);
   }
 
-  Future<void> saveBookProgress(BookModel book, {bool immediate = false}) async {
+  Future<void> saveBookProgress(
+    BookModel book, {
+    bool immediate = false,
+  }) async {
     _pendingBook = book;
     _debounce?.cancel();
     if (immediate) {
@@ -475,15 +479,11 @@ class StorageService {
 
     for (final entry in ledgerRows) {
       if (entry is Map<String, dynamic>) {
-        batch.insert(
-          _tableArchivedBooks,
-          {
-            'fingerprint': entry['fingerprint'] as String,
-            'creditedFinished': entry['creditedFinished'] as int? ?? 0,
-            'creditedPages': entry['creditedPages'] as int? ?? 0,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        batch.insert(_tableArchivedBooks, {
+          'fingerprint': entry['fingerprint'] as String,
+          'creditedFinished': entry['creditedFinished'] as int? ?? 0,
+          'creditedPages': entry['creditedPages'] as int? ?? 0,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
     }
 
@@ -502,8 +502,9 @@ class StorageService {
       }
 
       if (resolvedPath != null) {
-        final validThumb = (book.thumbnailPath != null &&
-            await File(book.thumbnailPath!).exists())
+        final validThumb =
+            (book.thumbnailPath != null &&
+                await File(book.thumbnailPath!).exists())
             ? book.thumbnailPath
             : null;
 
@@ -533,33 +534,32 @@ class StorageService {
         final pag = book.effectivePagesRead;
         archivedFinished += fin;
         archivedPages += pag;
-        batch.insert(
-          _tableArchivedBooks,
-          {
-            'fingerprint': book.uniqueFingerprint,
-            'creditedFinished': fin,
-            'creditedPages': pag,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        batch.insert(_tableArchivedBooks, {
+          'fingerprint': book.uniqueFingerprint,
+          'creditedFinished': fin,
+          'creditedPages': pag,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
     }
 
-    batch.rawUpdate('''
+    batch.rawUpdate(
+      '''
       UPDATE $_tableStats
       SET archivedFinishedCount = ?,
           archivedPagesRead = ?
       WHERE id = 1
-    ''', [archivedFinished, archivedPages]);
+    ''',
+      [archivedFinished, archivedPages],
+    );
 
     await batch.commit(noResult: true);
     await syncAutoBackupNow();
 
     final combined = await getCombinedStats(restoredBooksList);
     return (
-    restoredBooks: restoredCount,
-    finishedCount: combined.totalFinished,
-    pagesRead: combined.totalPagesRead,
+      restoredBooks: restoredCount,
+      finishedCount: combined.totalFinished,
+      pagesRead: combined.totalPagesRead,
     );
   }
 
@@ -593,8 +593,6 @@ class StorageService {
           await backupDir.delete(recursive: true);
         }
       } catch (_) {}
-    } else {
-      await syncAutoBackupNow();
     }
   }
 
