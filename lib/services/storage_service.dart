@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/book_model.dart';
+import 'pdf_scanner_service.dart';
 
 typedef BookLibraryMap = Map<String, BookModel>;
 
@@ -226,8 +227,9 @@ class StorageService {
         ? (existing.first['creditedPages'] as int? ?? 0)
         : 0;
 
-    final deltaFinished =
-    newCreditedFinished > prevFinished ? newCreditedFinished - prevFinished : 0;
+    final deltaFinished = newCreditedFinished > prevFinished
+        ? newCreditedFinished - prevFinished
+        : 0;
     final deltaPages =
     newCreditedPages > prevPages ? newCreditedPages - prevPages : 0;
 
@@ -243,8 +245,9 @@ class StorageService {
         _tableArchivedBooks,
         {
           'fingerprint': book.uniqueFingerprint,
-          'creditedFinished':
-          newCreditedFinished > prevFinished ? newCreditedFinished : prevFinished,
+          'creditedFinished': newCreditedFinished > prevFinished
+              ? newCreditedFinished
+              : prevFinished,
           'creditedPages':
           newCreditedPages > prevPages ? newCreditedPages : prevPages,
         },
@@ -320,6 +323,8 @@ class StorageService {
 
   /// Removes a book from the shelf and records its stats based on whether
   /// the user confirmed finishing it, preventing double-counting on re-add.
+  /// Deletes hidden internal copies (library_pdfs / cloud_pdfs) while leaving
+  /// original user files on shared storage untouched.
   Future<void> removeBookFromLibrary(
       String filePath, {
         bool? userConfirmedFinished,
@@ -343,7 +348,9 @@ class StorageService {
         await File(book.thumbnailPath!).delete();
       }
 
-      if (filePath.contains('library_pdfs') && await File(filePath).exists()) {
+      if ((filePath.contains('library_pdfs') ||
+          filePath.contains('cloud_pdfs')) &&
+          await File(filePath).exists()) {
         await File(filePath).delete();
       }
     }
@@ -488,14 +495,10 @@ class StorageService {
       if (await File(book.filePath).exists()) {
         resolvedPath = book.filePath;
       } else {
-        final fallbackPath = p.join(
-          fixedBackupDirPath,
-          'books',
-          p.basename(book.filePath),
+        resolvedPath = await PdfScannerService.findFileOnSharedStorage(
+          fileName: p.basename(book.filePath),
+          expectedSize: book.fileSizeBytes,
         );
-        if (await File(fallbackPath).exists()) {
-          resolvedPath = fallbackPath;
-        }
       }
 
       if (resolvedPath != null) {
@@ -577,6 +580,10 @@ class StorageService {
       if (await coversDir.exists()) {
         await coversDir.delete(recursive: true);
       }
+      final cloudDir = Directory(p.join(supportDir.path, 'cloud_pdfs'));
+      if (await cloudDir.exists()) {
+        await cloudDir.delete(recursive: true);
+      }
     } catch (_) {}
 
     if (deleteBackupFiles) {
@@ -612,6 +619,10 @@ class StorageService {
       final legacyDir = Directory(p.join(docs.path, 'imported_books'));
       if (await legacyDir.exists()) {
         await legacyDir.delete(recursive: true);
+      }
+      final oldBackupBooksDir = Directory(p.join(fixedBackupDirPath, 'books'));
+      if (await oldBackupBooksDir.exists()) {
+        await oldBackupBooksDir.delete(recursive: true);
       }
     } catch (_) {}
   }
